@@ -1,6 +1,6 @@
 # DSH Enhancements
 
-一个零依赖的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）本地插件包，把长时间工作的体验补完整：
+一个零依赖的双宿主插件仓库：同一套沟通规范与前台安全策略，既可作为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）bundle 安装，也可作为 WorkBuddy 原生插件市场安装。把长时间工作的体验补完整：
 
 - **每一条用户提示词都先回应，并有 Host 提醒**：不只是对话第一条。首个请求、后续追问或纠正、排队消息轮到执行时、工作中插话，都要在调用工具前先给出一条普通助手消息：确认你具体要求了什么、自己理解到什么，并简要说明当前计划/状态。Host 在每个引入人类用户输入的模型步骤附带同一条简短的私有提醒，不再只为插话提醒。
 - **大阶段开始时说明下一步**：进入新的大阶段或切换阶段（如排查 → 实现 → 测试 → 发布）时，先用一句普通助手消息说明接下来要做什么、为什么；不要求每次工具调用或同一阶段内的常规小步骤都汇报。
@@ -13,9 +13,49 @@
 
 > 界面里没有独立的悬浮进度窗。阶段进展就是模型发出的普通聊天消息。
 
-## 安装到其他设备
+## 安装到 WorkBuddy（原生插件市场）
 
-**要求：** DSH `0.3.0-rc.4` 及兼容的 `0.3.x`（`package.json` 声明 `engines.dsh: ^0.3.0-rc.4`）。插件运行时没有 npm 依赖、不需要原生编译；只带一个纯 Node 的安装配置脚本 `scripts/install-config.mjs`。运行测试需要 Node.js 20+。
+仓库根目录同时是 WorkBuddy 的插件市场根：`.codebuddy-plugin/marketplace.json` 暴露原生插件 `dsh-enhancements-workbuddy`，源码位于 `workbuddy/`。WorkBuddy 桌面端基于 CodeBuddy 内核，支持 `.codebuddy-plugin/plugin.json`、`rules/` 与 `hooks/hooks.json`；本仓库按这一公开的原生格式适配，不需要 DSH 运行时。
+
+**要求与前提：**
+
+- WorkBuddy 桌面版/WorkBuddy Code，能打开插件市场并加载插件级命令 hooks（社区项目在 WorkBuddy 5.3.13 等版本验证过 hooks；不同版本菜单名称可能略有不同）。
+- `node` 在 WorkBuddy 进程的 `PATH` 中，Node.js ≥ 18；hooks 是零第三方依赖的 `.mjs` 脚本。
+- 确认启动 WorkBuddy 的环境中 `CODEBUDDY_DISABLE_EXTENDED_PLUGIN_HOOKS` 不为 `1`，否则宿主会禁用扩展插件 hooks。
+- 不需要、也不应该手动复制文件到 WorkBuddy 的插件缓存；安装记录和 `${CODEBUDDY_PLUGIN_ROOT}` / `${CODEBUDDY_PLUGIN_DATA}` 由宿主管理。
+
+**在 WorkBuddy 中安装：**
+
+1. 打开 **专家 / 技能 / 连接器 → 技能 → 插件市场**（英文界面通常是 **Experts · Skills · Connectors → Skills → Plugin Marketplace**）。
+2. 添加市场源：`sybsybsyb/dsh-enhancements`，也可以填 Git URL `https://github.com/sybsybsyb/dsh-enhancements`（WorkBuddy 接受 `owner/repo`、Git URL 或 ZIP URL；优先用远程源而不是本地目录，部分 WorkBuddy 版本本地目录重启后不持久）。
+3. 在 `dsh-enhancements` 市场安装并启用 **DSH Enhancements for WorkBuddy**（包标识 `dsh-enhancements-workbuddy`）。
+4. 完全退出并重新打开 WorkBuddy，或至少新建一个会话，使新插件规则和 hooks 进入新一轮会话。
+
+在允许 Agent 调用自身插件管理能力的 WorkBuddy 版本中，也可以直接对它说：
+
+```text
+把 GitHub 仓库 sybsybsyb/dsh-enhancements 添加为插件市场，安装并启用 dsh-enhancements-workbuddy；完成后新开一个会话验证。
+```
+
+如果 WorkBuddy 要求确认市场来源、插件权限或重启，按它自己的审批流程完成；本插件不会修改 WorkBuddy 内部配置或缓存。
+
+### WorkBuddy 版实际实现
+
+| 能力 | WorkBuddy 原生实现 | 与 DSH 版的差别 |
+|---|---|---|
+| 大阶段开场、约 5 分钟状态更新、每条用户提示先回应的基础规范 | `workbuddy/rules/progress-and-safety.md`，由 WorkBuddy 作为插件常驻规则注入 | 无需 DSH 系统提示段；静态规则在主会话/子智能体间的传播范围最终由 WorkBuddy 宿主决定 |
+| 每一条用户提示都先回应 | `UserPromptSubmit` 命令钩子向当前请求追加 `hookSpecificOutput.additionalContext`，内容为统一的可见回应提醒；跳过 `is_internal_continuation: true` 和带有 `agent_id` 的子智能体事件 | 依赖 WorkBuddy 在交互式提交时发出该事件；公开契约指出某些无头路径可能不触发 `UserPromptSubmit`，此时仍有常驻规则但没有 Host 提醒 |
+| 约 4.5–5.5 分钟无可见文本时进展兜底 | `PostToolUse` 钩子在每个工具结果边界运行；状态按会话保存在 `${CODEBUDDY_PLUGIN_DATA}/state/`（缺失时退回系统临时目录），增量读取 transcript 中新增的可见助手文本重置计时；到期向工具结果追加一条简短 `additionalContext` | 只在**工具结果边界**检查，不能在模型长时间流式生成且没有工具结果的中途强行插话；不调用任何额外模型，也没有网络请求 |
+| 连续 5 个失败工具结果时提醒停止盲目重试 | 同一 `PostToolUse` 钩子根据 `tool_response.isError`/`is_error` 维护失败计数；达到 5 次且距上次提醒 ≥3 分钟时追加失败进展提醒，成功结果清零 | 错误字段按 WorkBuddy/CodeBuddy 的 Claude 兼容 hook 契约读取；若某工具用非标准形态报告错误，可能只能依赖周期检查 |
+| 高风险前台 shell 启动前拦截 | `PreToolUse` 匹配 `Bash|PowerShell|pwsh|bash|Shell|Terminal|execute_command|run_command`；对 `timeoutMs`/`timeout_ms`/`timeout` 超过 30 秒或有网络、下载安装、测试构建、长 Sleep、循环等待特征的前台调用返回 `permissionDecision: "deny"`；`run_in_background: true` 一律放行，显式 ≤30 秒的有界超时放行 | 与 DSH 共用 `workbuddy/lib/policy.mjs` 同一套风险分类；`timeout` 系列按 Claude/CodeBuddy 兼容工具的毫秒语义处理。拒绝原因只指向 WorkBuddy 自己的后台执行/任务输出，不引用 DSH 的 `job_output` |
+| 自动提醒不打扰子智能体 | `UserPromptSubmit`/`PostToolUse` 对带 `agent_id` 的事件跳过；进度状态不为子智能体创建 | `PreToolUse` 执行安全 guard 与 DSH 版一样对所有 shell 调用方生效，包括子智能体；常驻 `rules/` 是否进入子智能体上下文由 WorkBuddy 决定 |
+| 悬浮进度窗 / busyEnter / 后台任务描述 UI / 图片与推理档位安装脚本 | **不适用于 WorkBuddy，保持 DSH 专属** | WorkBuddy 使用自己的任务界面与模型设置，本仓库不会注入其内部 UI，也不会修改 WorkBuddy 的模型或凭证配置 |
+
+WorkBuddy 的 hook 进程只做本地规则判断、状态读写和 transcript 增量读取：不发起网络请求、不上传遥测、不额外调用模型。代价是每次匹配的 hook 事件会启动一次 Node 进程（常见为几十毫秒级）；`PostToolUse` 的转录增量读取避免每次从文件开头扫描。所有钩子异常都 fail-open（输出空对象、退出码 0），不会因插件缺陷阻塞用户提示或工具。公开的 WorkBuddy hook 契约由插件市场加载 `hooks/hooks.json` 并执行命令；本机未安装 WorkBuddy，因此交付前验证的是清单、合成事件、真实临时 transcript/状态文件与 CLI JSON 帧，**尚未在你的 WorkBuddy 桌面端做实机端到端验证**。
+
+## 安装到 DSH
+
+**要求：** DSH `0.3.0-rc.4` 及兼容的 `0.3.x`，或 `0.4.0-rc.2` 及兼容的 `0.4.x`（`package.json` 声明 `engines.dsh: ^0.3.0-rc.4 || ^0.4.0-rc.2`）。插件运行时没有 npm 依赖、不需要原生编译；只带一个纯 Node 的安装配置脚本 `scripts/install-config.mjs`。运行测试需要 Node.js 20+。
 
 仓库根目录本身就是 DSH bundle 包，可直接从 GitHub 安装：
 
@@ -160,11 +200,14 @@ Host 注册系统提示段 `dsh-enhancements:progress-narration`，把相关要�
 | 文件 | 作用 |
 |---|---|
 | `index.js` | Host：`jobDescriptions` 投影、两段系统提示、`agent/pre-step` 统一回应提醒、进度自动检查、`ctx.tools.guard` 前台 shell 预检 |
+| `.codebuddy-plugin/marketplace.json` | WorkBuddy 插件市场根清单，指向原生插件目录 `workbuddy/` |
+| `workbuddy/.codebuddy-plugin/plugin.json`, `workbuddy/rules/` | WorkBuddy 原生插件清单与常驻沟通/安全规则 |
+| `workbuddy/hooks/hooks.json`, `workbuddy/hooks/*.mjs`, `workbuddy/lib/` | WorkBuddy 的 `UserPromptSubmit` 逐提示回应提醒、`PostToolUse` 周期/失败进展兜底、`PreToolUse` 前台 shell guard，以及与 DSH 共用的纯策略模块 |
 | `client.js` | Client：后台任务面板、悬停、输出抽屉、本地化；无其他 Harness Client 运行时 import |
 | `cordis.patch.yml` | 关闭内置 `ui-jobs`、设置 `busyEnter: steer`、插入 `@local/dsh-enhancements` |
 | `scripts/install-config.mjs` | 安装时幂等配置 `ali/deepseek-v4.1-flash-1214` 的图片输入与推理档位；写前备份，可用 `--dry-run` / `--provider` / `--model` |
 | `locale/en.json`, `locale/zh.json`, `icon.svg` | Plugin Manager 元数据与原创图标 |
-| `test/` | 不依赖 DSH 的纯 Node 测试 |
+| `test/` | 不依赖 DSH 或 WorkBuddy 运行时的纯 Node 测试；WorkBuddy 侧使用合成 hook 事件与真实临时 transcript/状态文件 |
 | `.github/workflows/test.yml` | GitHub Actions：Node 20/22 跑测试与 `npm pack --dry-run` |
 
 ## 本地检查
@@ -174,11 +217,11 @@ npm test
 npm pack --dry-run
 ```
 
-测试覆盖投影折叠、三类进度与回应提醒文案、统一 `agent/pre-step` 对初始/追问/排队/插话/多条消息的触发与去重、子智能体排除、前台 shell 预检的超时与各类命令特征、允许安全/有界/后台调用、guard 清理、等待建议 30000ms 未被缩短、无悬浮进度窗、安装脚本对模型条目的幂等增补/保留自定义配置/CRLF 与缩进，以及打包内容。CI 不需要安装依赖。
+测试覆盖投影折叠、三类进度与回应提醒文案、统一 `agent/pre-step` 对初始/追问/排队/插话/多条消息的触发与去重、子智能体排除、前台 shell 预检的超时与各类命令特征、允许安全/有界/后台调用、guard 清理、等待建议 30000ms 未被缩短、无悬浮进度窗、安装脚本对模型条目的幂等增补/保留自定义配置/CRLF 与缩进；WorkBuddy 侧覆盖市场/插件清单与版本一致、hook 脚本路径和占位符、命令管道 JSON/失败开放、逐提示回应、转录增量可见文本重置、4.5–5.5 分钟周期兜底、连续失败提醒与冷却、子智能体跳过、状态文件清理，以及两宿主共享的同一套 shell 风险策略。CI 不需要安装依赖。
 
 ## 兼容性与注意
 
-- 运行环境基于 DSH `0.3.0-rc.4` 开发，浏览器半边使用当前 Client 的 `sessionPanelActivities`、`jobs`、`sessions` 接口；DSH 升级后请先在新版本验证，必要时调高 `engines.dsh`。
+- 运行环境基于 DSH `0.3.0-rc.4` 开发，并在 DSH `0.4.0-rc.2` 上重新加载验证了 Host guard 与提示注册；浏览器半边使用当前 Client 的 `sessionPanelActivities`、`jobs`、`sessions` 接口，跨大版本仍建议先在非关键会话验证完整 UI。DSH 再升级后应重新验证，必要时调高 `engines.dsh`。
 - 插件运行时以只读方式派生状态、不改写 profile，也不发起网络请求或遥测；前台 shell guard 只在派发前拒绝调用，不执行或改写命令。只有安装阶段的 `scripts/install-config.mjs` 会按上述规则修改 profile 的模型条目并先备份。回应提醒与进度提醒是插件来源的 `user/message` 上下文，会进入 Session 历史。
 - 阶段汇报的措辞和质量取决于模型遵循；自动提醒只保证下一个可用步骤收到“请先发可见进度”的提示。
 - 不包含任何密钥、个人 profile 备份或账号端点；不要将本地 `profile-backup/`、`.dsh/.credentials.yaml` 提交到公开仓库。

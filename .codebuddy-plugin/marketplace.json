@@ -1,0 +1,32 @@
+{
+  "name": "dsh-enhancements",
+  "owner": {
+    "name": "sybsybsyb",
+    "url": "https://github.com/sybsybsyb"
+  },
+  "description": "DSH Enhancements 的 WorkBuddy 插件市场：聊天内进展沟通、用户提示先回应与高风险前台 shell 预检。",
+  "plugins": [
+    {
+      "name": "dsh-enhancements-workbuddy",
+      "source": "./workbuddy",
+      "description": "WorkBuddy 原生版：大阶段预告、约 5 分钟状态更新、每条用户提示先回应、高风险前台 Bash 工具预检。DSH 与其他宿主继续使用各自插件形态。",
+      "version": "1.1.0",
+      "author": {
+        "name": "sybsybsyb",
+        "url": "https://github.com/sybsybsyb"
+      },
+      "license": "MIT",
+      "keywords": [
+        "workbuddy",
+        "codebuddy",
+        "dsh-enhancements",
+        "progress",
+        "steering",
+        "hooks",
+        "foreground-guard",
+        "productivity"
+      ],
+      "category": "productivity"
+    }
+  ]
+}

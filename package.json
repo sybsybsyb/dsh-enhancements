@@ -1,24 +1,27 @@
 {
   "name": "@local/dsh-enhancements",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Guides user-facing sessions to respond first to every human-authored user prompt before any tool call — not only the first message: initial request, follow-ups, queued prompts and mid-task steering each get a visible acknowledgement plus a brief plan or current-status report. One Host reminder at agent/pre-step covers all of them, replacing the separate steering-only reminder. It also announces each major-stage opening, reports status about every five minutes, and consolidates these rules into one compact prompt. A monotonic ctx.tools.guard blocks high-risk foreground pwsh/bash calls (explicit timeout over 30 seconds, network/download/build/test patterns, long or looped sleeps) before dispatch and tells the model to rerun them in the background with job_output(wait: true, timeout_ms: 30000). Subagents receive none of the prompt or reminders; the execution-safety guard still applies to their shell calls. Busy-time Enter sends steering hints, background tasks show plain-language summaries, and the install script idempotently adds image input and reasoning effort fields to the existing ali model entry with backup.",
+  "description": "Guides user-facing sessions to respond first to every human-authored user prompt before any tool call — not only the first message: initial request, follow-ups, queued prompts and mid-task steering each get a visible acknowledgement plus a brief plan or current-status report. One Host reminder at agent/pre-step covers all of them. It also announces each major-stage opening, reports status about every five minutes, and consolidates these rules into one compact prompt. A monotonic ctx.tools.guard blocks high-risk foreground pwsh/bash calls (explicit timeout over 30 seconds, network/download/build/test patterns, long or looped sleeps) before dispatch and tells the model to rerun them in the background with job_output(wait: true, timeout_ms: 30000). Subagents receive none of the prompt or reminders; the execution-safety guard still applies to their shell calls. Busy-time Enter sends steering hints, background tasks show plain-language summaries, and the install script idempotently adds image input and reasoning effort fields to the existing ali model entry with backup. The same repository is also a WorkBuddy plugin marketplace: .codebuddy-plugin/marketplace.json installs a native WorkBuddy plugin with persistent rules and UserPromptSubmit, PreToolUse and PostToolUse hooks using WorkBuddy's own background execution.",
   "keywords": [
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
+    "workbuddy",
+    "codebuddy",
+    "agent-hooks",
     "progress",
     "steering",
     "background-jobs"
   ],
   "type": "module",
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.2"
   },
   "scripts": {
     "postinstall": "node scripts/install-config.mjs",
     "setup:model": "node scripts/install-config.mjs",
-    "test": "node test/projection.test.mjs && node test/reminders.test.mjs && node test/install-config.test.mjs && node test/subagent-scope.test.mjs && node test/interaction-guard.test.mjs"
+    "test": "node test/projection.test.mjs && node test/reminders.test.mjs && node test/install-config.test.mjs && node test/subagent-scope.test.mjs && node test/interaction-guard.test.mjs && node test/workbuddy.test.mjs"
   },
   "exports": {
     ".": "./index.js",
@@ -36,7 +39,9 @@
     "icon.svg",
     "README.md",
     "LICENSE",
-    "scripts"
+    "scripts",
+    ".codebuddy-plugin",
+    "workbuddy"
   ],
   "dsh": {
     "bundle": {

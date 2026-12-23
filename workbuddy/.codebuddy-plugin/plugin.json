@@ -1,0 +1,24 @@
+{
+  "name": "dsh-enhancements-workbuddy",
+  "version": "1.1.0",
+  "description": "工作沟通与 shell 安全增强（WorkBuddy 原生版）：常驻规则要求大阶段开头说明下一步、约每 5 分钟汇报状态；UserPromptSubmit 钩子让每条用户提示先得到可见回应；PostToolUse 钩子按时间与连续失败投递进展检查；PreToolUse 钩子拦截高风险前台 shell 调用并提醒改为后台运行。",
+  "description_en": "Progress communication and foreground-shell safety for WorkBuddy: persistent rules for major-stage openings and soft five-minute status updates; a UserPromptSubmit hook requires a visible response to every human prompt; PostToolUse adds periodic/stuck progress check-ins; PreToolUse denies high-risk foreground shell calls and recommends background execution.",
+  "author": {
+    "name": "sybsybsyb",
+    "url": "https://github.com/sybsybsyb"
+  },
+  "repository": "https://github.com/sybsybsyb/dsh-enhancements",
+  "homepage": "https://github.com/sybsybsyb/dsh-enhancements#workbuddy",
+  "license": "MIT",
+  "keywords": [
+    "workbuddy",
+    "codebuddy",
+    "progress",
+    "steering",
+    "hooks",
+    "foreground-guard",
+    "productivity"
+  ],
+  "rules": "rules",
+  "hooks": "hooks/hooks.json"
+}

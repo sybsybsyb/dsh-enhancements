@@ -10,6 +10,14 @@
  * the same mapping.
  */
 import { randomUUID } from 'node:crypto'
+import {
+  FOREGROUND_SHELL_MAX_TIMEOUT_MS,
+  foregroundCommandRisk,
+  foregroundShellRisk,
+  isDshShellTool,
+} from './workbuddy/lib/policy.mjs'
+
+export { FOREGROUND_SHELL_MAX_TIMEOUT_MS, foregroundCommandRisk }
 
 export const inject = ['sessionProjections', 'systemPrompt', 'agents', 'tools']
 
@@ -27,93 +35,9 @@ const PROGRESS_ERROR_NUDGE_GAP_MS = 3 * 60_000
 const PROGRESS_REMINDER_KIND = 'dsh-enhancements-progress'
 const USER_RESPONSE_REMINDER_KIND = 'dsh-enhancements-user-response'
 
-/** Foreground shell calls above this explicit timeout are denied before dispatch. */
-export const FOREGROUND_SHELL_MAX_TIMEOUT_MS = 30_000
-
-const FOREGROUND_SHELL_TOOLS = new Set(['pwsh', 'bash'])
-
-// Conservative static signals for commands that commonly block on networks,
-// downloads, builds, tests or long waits. A foreground call carrying an
-// explicit timeout at or below the threshold is already bounded and allowed.
-const FOREGROUND_COMMAND_RISKS = [
-  {
-    label: 'network request or remote transfer',
-    pattern: /(?<![\w-])(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr|curl(?:\.exe)?|wget(?:\.exe)?|Start-BitsTransfer|Test-NetConnection|Test-Connection|ssh|scp|sftp|rsync|ftp)(?![\w-])/i,
-  },
-  {
-    label: 'remote git operation',
-    pattern: /(?<![\w-])git(?:\.exe)?\b[^|;&\r\n]*\s(?:clone|fetch|pull|push|ls-remote)\b/i,
-  },
-  {
-    label: 'package download, install or script',
-    pattern: /(?<![\w-])(?:npm|pnpm|yarn|bun|deno)\b[^|;&\r\n]*\s(?:test|run|start|build|dev|install|i|ci|add|update|upgrade|publish|view|info|search|create|init|dlx|exec|link|audit|outdated)\b/i,
-  },
-  {
-    label: 'package or environment download/install',
-    pattern: /(?<![\w-])(?:pip|pip3|uv|poetry|pipx|conda|mamba)\b[^|;&\r\n]*\s(?:install|download|sync|add|update|upgrade|lock|create|run)\b/i,
-  },
-  {
-    label: 'test runner or long build/test command',
-    pattern: /(?<![\w-])(?:pytest|tox|nox|jest|vitest|mocha|playwright\s+test|cypress\s+run)\b/i,
-  },
-  {
-    label: 'compiler, build or test command',
-    pattern: /(?<![\w-])(?:cargo|go|dotnet|mvn|mvnw|gradle|gradlew|bazel|make|gmake|cmake|ninja|msbuild|tsc|webpack|rollup|esbuild)\b[^|;&\r\n]*\s(?:test|build|run|package|install|verify|clean|publish|deploy|bench|compile)\b/i,
-  },
-  {
-    label: 'system package download or installer',
-    pattern: /(?<![\w-])(?:winget|choco|chocolatey|scoop|apt|apt-get|yum|dnf|brew|pacman|apk)\b[^|;&\r\n]*\s(?:install|update|upgrade|add|download|search|show|remove|uninstall)\b/i,
-  },
-  {
-    label: 'container build, pull or run',
-    pattern: /(?<![\w-])(?:docker|podman)\b[^|;&\r\n]*\s(?:build|pull|push|run|up|image\s+build|image\s+pull)\b/i,
-  },
-]
-
 function nextProgressCheckAt(now) {
   return now + PROGRESS_CADENCE_MIN_MS
     + Math.random() * (PROGRESS_CADENCE_MAX_MS - PROGRESS_CADENCE_MIN_MS)
-}
-
-const SLEEP_UNIT_MS = {
-  ms: 1,
-  s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-}
-
-/** Detect explicit or unbounded shell waits that are likely to block the turn. */
-function foregroundWaitRisk(command) {
-  const sleeps = []
-  for (const match of command.matchAll(/\bStart-Sleep\b[^;\r\n|}]*?\s+-(Milliseconds|Seconds|Minutes|Hours)\s+(\d+(?:\.\d+)?)/gi)) {
-    const unit = match[1].toLowerCase()
-    sleeps.push(Number(match[2]) * SLEEP_UNIT_MS[unit === 'milliseconds' ? 'ms' : unit === 'seconds' ? 's' : unit === 'minutes' ? 'm' : 'h'])
-  }
-  for (const match of command.matchAll(/\bStart-Sleep\b\s+(\d+(?:\.\d+)?)\b/gi)) sleeps.push(Number(match[1]) * 1000)
-  for (const match of command.matchAll(/(?<![\w-])sleep\s+(\d+(?:\.\d+)?)(ms|s|m|h|d)?\b/gi)) {
-    sleeps.push(Number(match[1]) * SLEEP_UNIT_MS[(match[2] ?? 's').toLowerCase()])
-  }
-  for (const match of command.matchAll(/\btimeout(?:\.exe)?\s+\/t\s+(\d+)\b/gi)) sleeps.push(Number(match[1]) * 1000)
-  if (sleeps.some(ms => ms > FOREGROUND_SHELL_MAX_TIMEOUT_MS)) return 'a shell sleep longer than the 30-second foreground limit'
-  if (/\bStart-Sleep\b[^;\r\n|}]*?(?:\$\w+|\$\{[^}]+\}|%\w+%)/i.test(command)
-    || /(?<![\w-])sleep\s+(?:\$\w+|\$\{[^}]+\}|%\w+%)/i.test(command)) return 'a shell sleep with an unknown duration'
-  const hasSleep = /\bStart-Sleep\b/i.test(command) || /(?<![\w-])sleep\s+\d/i.test(command)
-  if (hasSleep && /(?:\bwhile\s*\(|\bfor\s*\(|\bforeach\s*\(|\bfor\s+\w+\s+in\b|\bdo\s*\{?|\buntil\b)/i.test(command)) {
-    return 'a sleep or wait inside a loop that may run for a long or unbounded time'
-  }
-  return undefined
-}
-
-/** Return the first high-confidence blocking signal found in a foreground shell command. */
-export function foregroundCommandRisk(command) {
-  if (typeof command !== 'string' || command.trim().length === 0) return undefined
-  const wait = foregroundWaitRisk(command)
-  if (wait !== undefined) return wait
-  for (const { label, pattern } of FOREGROUND_COMMAND_RISKS) {
-    if (pattern.test(command)) return label
-  }
-  return undefined
 }
 
 /**
@@ -125,14 +49,13 @@ export function foregroundCommandRisk(command) {
  * below 30 seconds is already bounded, and run_in_background is always allowed.
  */
 export function foregroundShellGuardReason(execution) {
-  if (!isRecord(execution) || !FOREGROUND_SHELL_TOOLS.has(execution.name)) return undefined
+  if (!isRecord(execution) || !isDshShellTool(execution.name)) return undefined
   const args = execution.arguments
-  if (!isRecord(args) || args.run_in_background === true) return undefined
-  const timeout = typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : undefined
-  if (timeout !== undefined && timeout <= FOREGROUND_SHELL_MAX_TIMEOUT_MS) return undefined
-  const risk = timeout !== undefined
-    ? `explicit timeoutMs ${timeout} exceeds the ${FOREGROUND_SHELL_MAX_TIMEOUT_MS} ms foreground limit`
-    : foregroundCommandRisk(args.command)
+  if (!isRecord(args)) return undefined
+  const risk = foregroundShellRisk(args, {
+    timeoutKeys: ['timeoutMs'],
+    backgroundKeys: ['run_in_background'],
+  })
   if (risk === undefined) return undefined
   return `DSH Enhancements blocked this foreground ${execution.name} call: ${risk}. `
     + 'A foreground call holds the turn and cannot yield to user steering. '

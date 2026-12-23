@@ -1,7 +1,7 @@
 // Pure checks for the jobDescriptions projection fold; no DSH runtime or dependencies needed.
 import fs from 'node:fs'
 const source = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-const mod = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+const mod = await import('../index.js')
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
 let s = mod.jobDescriptionsProjection.init()
 const call = { type: 'tool/call', data: { callId: 'c1', name: 'pwsh', arguments: JSON.stringify({ description: '  Generate   quarterly report ', command: 'python report.py', run_in_background: true }) } }
