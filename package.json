@@ -1,0 +1,65 @@
+{
+  "name": "@local/dsh-enhancements",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Guides the model to communicate in ordinary chat messages: at the start of each major stage it briefly says what it is about to do next and why (not before every tool call); about every five minutes it reports current status; and when the user sends a steering hint mid-work it first visibly acknowledges the user and reports current status before continuing tools. A soft jittered fallback covers long silence, with an earlier nudge only for a stuck retry loop. Busy-time Enter sends steering hints that interruptible waits yield to, and background tasks show plain-language summaries. The included install script idempotently adds image input and reasoning effort fields to the existing ali model entry in the active DSH profile, with a backup.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "progress",
+    "steering",
+    "background-jobs"
+  ],
+  "type": "module",
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "scripts": {
+    "postinstall": "node scripts/install-config.mjs",
+    "setup:model": "node scripts/install-config.mjs",
+    "test": "node test/projection.test.mjs && node test/reminders.test.mjs && node test/install-config.test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "scripts"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-job-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-session-panel",
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sybsybsyb/dsh-enhancements.git"
+  },
+  "homepage": "https://github.com/sybsybsyb/dsh-enhancements#readme",
+  "bugs": {
+    "url": "https://github.com/sybsybsyb/dsh-enhancements/issues"
+  }
+}

@@ -1,0 +1,18 @@
+# Local enhancements for this Desktop profile.
+# The built-in jobs panel is replaced by this plugin's panel so a task's
+# human-readable description can be shown while the original command stays
+# available in the hover card and expanded output panel.
+- id: ui-jobs
+  name: '@deepseek-ai/dsh-client-ui-jobs'
+  disabled: true
+# While a turn is running, plain Enter now delivers a steering hint (插话)
+# instead of queueing it for a later turn. Built-in job_output waits stop
+# yielding early for steers; the native Queue action remains available with
+# Ctrl+Enter or the queued row's Steer button.
+- id: ui-conversation
+  name: '@deepseek-ai/dsh-client-ui-conversation'
+  config:
+    busyEnter: steer
+- insert:
+    - id: dsh-enhancements
+      name: '@local/dsh-enhancements'

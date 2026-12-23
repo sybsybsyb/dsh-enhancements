@@ -1,0 +1,10 @@
+# Local profile state, backups, logs, and installed dependencies
+node_modules/
+*.log
+*.bak-*
+.env
+.env.*
+.DS_Store
+Thumbs.db
+profile-backup/
+dsh-enhancements/
