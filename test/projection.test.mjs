@@ -29,6 +29,6 @@ assert(!clientSource.includes('conversation.input.dock'), 'no floating progress 
 assert(!clientSource.includes('LiveProgressDock'), 'no progress HUD implementation remains')
 assert(source.includes('timeout_ms: 30000') && !source.includes('timeout_ms: 15000'), 'wait guidance keeps the 30-second timeout')
 assert(!source.includes('STEP_OPENING_REMINDER_KIND') && !source.includes('dsh-enhancements-step-opening') && !source.includes('needsStepOpening'), 'no automatic per-step tool lead-in reminder remains')
-assert(source.includes('Major-stage opening') && source.includes('not before every tool call') && source.includes('Periodic status update'), 'prompt distinguishes major-stage openings from periodic status updates')
+assert(source.includes('First response to each new user request') && source.includes('Major-stage opening') && source.includes('Do not narrate every tool call') && source.includes('Periodic status update'), 'prompt consolidates first-response, major-stage and periodic communication')
 assert(source.includes('Response to steering') && source.includes('dsh-enhancements-steer-response') && source.includes('acknowledge their message and what it asks'), 'prompt and Host require an immediate visible response plus status report to steering')
 console.log('projection and portability tests passed')

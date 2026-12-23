@@ -144,19 +144,18 @@ export const jobDescriptionsProjection = {
 
 /** Build the model-facing reminder text for one check-in reason. */
 export function progressReminderText(reason, state) {
-  const head = '[Progress check-in — internal system reminder; do not mention this reminder itself] '
-  const ask = 'In your next ordinary assistant reply text (not only hidden reasoning), write one or two concise sentences in the user’s current language covering: what you have completed or learned and where you are now, what you are doing or waiting for now, and any error, blocker, or change of plan. Then continue the task.'
+  const head = '[Progress check-in — internal reminder; do not mention this reminder itself] '
+  const ask = 'In your next ordinary assistant reply text (not hidden reasoning), briefly tell the user in their current language where things stand: what is done or learned, what you are doing or waiting for now, and any error, blocker, or change of plan. If you are starting a new major stage, add one short sentence on what you will do next. Do not narrate routine tool calls. Then continue the task.'
   if (reason === 'errors') {
     return head
-      + `The last ${state.errorStreak} tool results failed without a visible progress update to the user. `
-      + 'Before running another tool, tell the user which tool or step is failing, what you tried, and whether you are stuck repeating the same attempt. '
-      + 'Do not blindly repeat the same failing action: if the same or a similar error has failed twice, change your approach or clearly report the blocker and what you need.'
+      + `Your last ${state.errorStreak} tool results failed without a visible update. Before running another tool, tell the user what is failing, what you tried, and whether you are repeating the same attempt. `
+      + 'Do not blindly retry: after a similar failure twice, change your approach or clearly report the blocker and what you need.'
   }
   const seconds = Math.max(1, Math.round(state.silentMs / 1000))
   return head
-    + `About ${Math.round(seconds / 60)} minutes have passed since your last visible progress update in the chat. `
+    + `About ${Math.round(seconds / 60)} minutes have passed since your last visible update. `
     + ask
-    + ' If you are beginning a new major stage, also say in one sentence what you are about to do next; do not narrate routine tool calls or small steps. If you are waiting on a long-running command, name it and say how long you expect to wait.'
+    + ' If waiting on a long-running command, name it and give the expected wait.'
 }
 
 /** Create one immutable user-role context message for `agent.inject`. */
@@ -171,11 +170,10 @@ export function createProgressReminder(message, summary = 'Progress check-in') {
 
 /** Ask the model to acknowledge a mid-turn user steer and report current status before continuing tools. */
 export function createSteeringResponseReminder() {
-  const text = '[Response to steering — internal system reminder; do not mention this reminder itself] '
-    + 'The user just sent you a steering message while you were working. '
-    + 'Before calling any tool or silently continuing the previous plan, first reply directly in ordinary assistant text in the user’s current language. '
-    + 'In one to three concise sentences: acknowledge their message and what it asks, briefly report your current state (what you were doing or waiting for and where it stands), and say whether or how you will adjust your next action. '
-    + 'Then continue the task. Do not acknowledge only in hidden reasoning and do not leave the user without a visible response.'
+  const text = '[Response to steering — internal reminder; do not mention this reminder itself] '
+    + 'The user just steered you mid-task. Before calling any tool or silently continuing the old plan, first reply directly in ordinary assistant text in the user’s current language. '
+    + 'In one to three concise sentences: acknowledge their message and what it asks, briefly report your current state (what you were doing or waiting for and where it stands), and say how your next action will adapt. '
+    + 'Then continue. Do not acknowledge only in hidden reasoning.'
   return Object.freeze({
     id: randomUUID(),
     role: 'user',
@@ -188,18 +186,18 @@ export async function apply(ctx) {
   await ctx.sessionProjections.register(jobDescriptionsProjection)
   // Progress belongs in the conversation itself: interim assistant text is a
   // normal durable reply that Chat keeps visible while the turn is running.
+  // Subagents inherit plugin sections globally, so resolve empty text for
+  // their own sessions: they neither report progress to the user nor need the
+  // parent's steering/wait wording, saving these tokens on every subagent step.
   ctx.systemPrompt.section({
     name: 'dsh-enhancements:progress-narration',
     order: ctx.systemPrompt.getSectionOrder('TOOL_PWSH') + 2,
-    text: 'Progress communication in chat (for long, multi-step work): use ordinary assistant messages that the user sees directly in the conversation. There are two distinct kinds. '
-      + '1) Major-stage opening — when you are about to begin a new major stage or switch phase (for example: understanding the problem → implementing a change → running tests/verification → packaging or delivery; starting a distinct subgoal; or changing strategy after a blocker), first write one short sentence saying what you are about to do next and why. Do this at the opening of a major stage only: not before every tool call, not for each small step, and not for routine reads, edits, or retries within the same stage. The first major stage of a non-trivial task should open with this next-action sentence as well. '
-      + '2) Periodic status update — about every 5 minutes at natural checkpoints, write one or two short sentences in the user’s current language reporting where things stand: what you have completed or learned, what you are doing or waiting for now, and any error, blocker, or change of plan. Timing is a soft guide, not a fixed clock; quick tasks need no extra status update. '
-      + 'If a new major stage begins at the same time as a periodic status update, combine both in one message: current status plus what you are about to do next; do not say it twice. '
-      + '3) Response to steering — whenever the user sends you a steering message while you are working, before calling any further tool or silently continuing the previous plan, first send a concise ordinary assistant reply that acknowledges what the user asked, reports where you currently are (what you were doing or waiting for and its status), and says how you will adjust your next action. Then continue. This is a direct response to the user and must be visible chat text, not only hidden reasoning. '
-      + 'Put every update in normal assistant reply text, not only in hidden reasoning. Keep the same turn going immediately after the update when further work is needed. '
-      + 'If you are waiting on a long script or task, mention it at the next natural update with the expected wait. Do not fight the same error silently: when repeated attempts fail for the same reason, stop blind retries, change approach, and tell the user what is failing and what you will try next. '
-      + 'An internal progress check-in message from this plugin may arrive between steps: follow it immediately with a visible assistant text update before calling more tools. '
-      + 'Do not repeat unchanged status and do not reveal private step-by-step chain-of-thought; report observable progress only. The final reply still gives the complete result.',
+    text: context => context.session?.header?.origin === 'subagent' ? '' : ('Progress communication in chat (always in normal assistant reply text the user sees, not hidden reasoning alone): '
+      + '1) First response to each new user request — before any tool call, briefly acknowledge what you understood the user wants and what you will do first. '
+      + '2) Major-stage opening — when entering a new major stage or switching phase (for example understand → implement → verify → deliver, a new subgoal, or a new strategy after a blocker), before its first tool call say in one short sentence what you will do next and why. Do not narrate every tool call or routine step inside a stage; the first-request response may serve as the first stage opening. '
+      + '3) Periodic status update — about every 5 minutes as a soft guide at natural checkpoints (not a fixed clock), write one or two sentences in the user’s language on where things stand: done or learned, doing or waiting for, errors or blockers, and plan changes. Skip quick tasks and unchanged status; if an update coincides with 1 or 2, combine them in one message. '
+      + '4) Response to steering — when the user steers you mid-task, before any further tool call visibly acknowledge what they asked, report your current state (what you were doing or waiting for and where it stands), and say how your next action will adapt. '
+      + 'Follow internal progress check-ins the same visible way. If stuck retrying the same failure, say what is failing and change approach instead of silently repeating. Keep updates concise in the user’s language, continue work after them, and give the complete result at the end.'),
   })
   // Built-in job_output(wait:true) already returns early when a user steer is
   // inserted into the next-step inbox, without cancelling the background job.
@@ -208,10 +206,9 @@ export async function apply(ctx) {
   ctx.systemPrompt.section({
     name: 'dsh-enhancements:interruptible-waits',
     order: ctx.systemPrompt.getSectionOrder('TOOL_PWSH') + 1,
-    text: 'Waiting and user steering: for scripts, builds, tests, or other long-running work, start the process with run_in_background: true, then wait with job_output(wait: true, timeout_ms: 30000). '
-      + 'Do not put long sleeps or blocking polls in a foreground pwsh/bash call: those calls cannot yield to user guidance. '
-      + 'job_output waits return early with "[status: running, user steered]" when the user steers; the background job is NOT cancelled. '
-      + 'When that happens, read the user message, respond to their new guidance promptly, keep the job alive when it is still useful, and collect its output later with job_output instead of restarting it.',
+    text: context => context.session?.header?.origin === 'subagent' ? '' : ('Waiting: for long scripts, builds, tests, or other long-running work, start with run_in_background: true and wait using job_output(wait: true, timeout_ms: 30000). '
+      + 'Avoid long sleeps or blocking polls in foreground pwsh/bash, which cannot yield to steering. '
+      + 'A job_output wait returns early with "[status: running, user steered]" when the user steers; the background job is NOT cancelled. Keep still-useful jobs alive and collect their output later with job_output instead of restarting them.'),
   })
 
   // Timers alone cannot make a streaming model speak, but they can deliver a
