@@ -11,7 +11,7 @@
  */
 import { randomUUID } from 'node:crypto'
 
-export const inject = ['sessionProjections', 'systemPrompt', 'agents']
+export const inject = ['sessionProjections', 'systemPrompt', 'agents', 'tools']
 
 /**
  * Soft fallback cadence: around five minutes of silence, jittered per turn and
@@ -25,11 +25,119 @@ const PROGRESS_ERROR_STREAK_LIMIT = 5
 /** Minimum gap between two stuck-loop reminders. */
 const PROGRESS_ERROR_NUDGE_GAP_MS = 3 * 60_000
 const PROGRESS_REMINDER_KIND = 'dsh-enhancements-progress'
-const STEER_RESPONSE_REMINDER_KIND = 'dsh-enhancements-steer-response'
+const USER_RESPONSE_REMINDER_KIND = 'dsh-enhancements-user-response'
+
+/** Foreground shell calls above this explicit timeout are denied before dispatch. */
+export const FOREGROUND_SHELL_MAX_TIMEOUT_MS = 30_000
+
+const FOREGROUND_SHELL_TOOLS = new Set(['pwsh', 'bash'])
+
+// Conservative static signals for commands that commonly block on networks,
+// downloads, builds, tests or long waits. A foreground call carrying an
+// explicit timeout at or below the threshold is already bounded and allowed.
+const FOREGROUND_COMMAND_RISKS = [
+  {
+    label: 'network request or remote transfer',
+    pattern: /(?<![\w-])(?:Invoke-RestMethod|Invoke-WebRequest|irm|iwr|curl(?:\.exe)?|wget(?:\.exe)?|Start-BitsTransfer|Test-NetConnection|Test-Connection|ssh|scp|sftp|rsync|ftp)(?![\w-])/i,
+  },
+  {
+    label: 'remote git operation',
+    pattern: /(?<![\w-])git(?:\.exe)?\b[^|;&\r\n]*\s(?:clone|fetch|pull|push|ls-remote)\b/i,
+  },
+  {
+    label: 'package download, install or script',
+    pattern: /(?<![\w-])(?:npm|pnpm|yarn|bun|deno)\b[^|;&\r\n]*\s(?:test|run|start|build|dev|install|i|ci|add|update|upgrade|publish|view|info|search|create|init|dlx|exec|link|audit|outdated)\b/i,
+  },
+  {
+    label: 'package or environment download/install',
+    pattern: /(?<![\w-])(?:pip|pip3|uv|poetry|pipx|conda|mamba)\b[^|;&\r\n]*\s(?:install|download|sync|add|update|upgrade|lock|create|run)\b/i,
+  },
+  {
+    label: 'test runner or long build/test command',
+    pattern: /(?<![\w-])(?:pytest|tox|nox|jest|vitest|mocha|playwright\s+test|cypress\s+run)\b/i,
+  },
+  {
+    label: 'compiler, build or test command',
+    pattern: /(?<![\w-])(?:cargo|go|dotnet|mvn|mvnw|gradle|gradlew|bazel|make|gmake|cmake|ninja|msbuild|tsc|webpack|rollup|esbuild)\b[^|;&\r\n]*\s(?:test|build|run|package|install|verify|clean|publish|deploy|bench|compile)\b/i,
+  },
+  {
+    label: 'system package download or installer',
+    pattern: /(?<![\w-])(?:winget|choco|chocolatey|scoop|apt|apt-get|yum|dnf|brew|pacman|apk)\b[^|;&\r\n]*\s(?:install|update|upgrade|add|download|search|show|remove|uninstall)\b/i,
+  },
+  {
+    label: 'container build, pull or run',
+    pattern: /(?<![\w-])(?:docker|podman)\b[^|;&\r\n]*\s(?:build|pull|push|run|up|image\s+build|image\s+pull)\b/i,
+  },
+]
 
 function nextProgressCheckAt(now) {
   return now + PROGRESS_CADENCE_MIN_MS
     + Math.random() * (PROGRESS_CADENCE_MAX_MS - PROGRESS_CADENCE_MIN_MS)
+}
+
+const SLEEP_UNIT_MS = {
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+}
+
+/** Detect explicit or unbounded shell waits that are likely to block the turn. */
+function foregroundWaitRisk(command) {
+  const sleeps = []
+  for (const match of command.matchAll(/\bStart-Sleep\b[^;\r\n|}]*?\s+-(Milliseconds|Seconds|Minutes|Hours)\s+(\d+(?:\.\d+)?)/gi)) {
+    const unit = match[1].toLowerCase()
+    sleeps.push(Number(match[2]) * SLEEP_UNIT_MS[unit === 'milliseconds' ? 'ms' : unit === 'seconds' ? 's' : unit === 'minutes' ? 'm' : 'h'])
+  }
+  for (const match of command.matchAll(/\bStart-Sleep\b\s+(\d+(?:\.\d+)?)\b/gi)) sleeps.push(Number(match[1]) * 1000)
+  for (const match of command.matchAll(/(?<![\w-])sleep\s+(\d+(?:\.\d+)?)(ms|s|m|h|d)?\b/gi)) {
+    sleeps.push(Number(match[1]) * SLEEP_UNIT_MS[(match[2] ?? 's').toLowerCase()])
+  }
+  for (const match of command.matchAll(/\btimeout(?:\.exe)?\s+\/t\s+(\d+)\b/gi)) sleeps.push(Number(match[1]) * 1000)
+  if (sleeps.some(ms => ms > FOREGROUND_SHELL_MAX_TIMEOUT_MS)) return 'a shell sleep longer than the 30-second foreground limit'
+  if (/\bStart-Sleep\b[^;\r\n|}]*?(?:\$\w+|\$\{[^}]+\}|%\w+%)/i.test(command)
+    || /(?<![\w-])sleep\s+(?:\$\w+|\$\{[^}]+\}|%\w+%)/i.test(command)) return 'a shell sleep with an unknown duration'
+  const hasSleep = /\bStart-Sleep\b/i.test(command) || /(?<![\w-])sleep\s+\d/i.test(command)
+  if (hasSleep && /(?:\bwhile\s*\(|\bfor\s*\(|\bforeach\s*\(|\bfor\s+\w+\s+in\b|\bdo\s*\{?|\buntil\b)/i.test(command)) {
+    return 'a sleep or wait inside a loop that may run for a long or unbounded time'
+  }
+  return undefined
+}
+
+/** Return the first high-confidence blocking signal found in a foreground shell command. */
+export function foregroundCommandRisk(command) {
+  if (typeof command !== 'string' || command.trim().length === 0) return undefined
+  const wait = foregroundWaitRisk(command)
+  if (wait !== undefined) return wait
+  for (const { label, pattern } of FOREGROUND_COMMAND_RISKS) {
+    if (pattern.test(command)) return label
+  }
+  return undefined
+}
+
+/**
+ * Synchronous monotonic guard for `ctx.tools.guard()`.
+ *
+ * It never rewrites a command or starts a job on the model's behalf. It only
+ * denies a foreground pwsh/bash call likely to block and tells the model how
+ * to rerun it on the interruptible background path. An explicit timeout at or
+ * below 30 seconds is already bounded, and run_in_background is always allowed.
+ */
+export function foregroundShellGuardReason(execution) {
+  if (!isRecord(execution) || !FOREGROUND_SHELL_TOOLS.has(execution.name)) return undefined
+  const args = execution.arguments
+  if (!isRecord(args) || args.run_in_background === true) return undefined
+  const timeout = typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : undefined
+  if (timeout !== undefined && timeout <= FOREGROUND_SHELL_MAX_TIMEOUT_MS) return undefined
+  const risk = timeout !== undefined
+    ? `explicit timeoutMs ${timeout} exceeds the ${FOREGROUND_SHELL_MAX_TIMEOUT_MS} ms foreground limit`
+    : foregroundCommandRisk(args.command)
+  if (risk === undefined) return undefined
+  return `DSH Enhancements blocked this foreground ${execution.name} call: ${risk}. `
+    + 'A foreground call holds the turn and cannot yield to user steering. '
+    + 'Re-run it with run_in_background: true, then wait with job_output(wait: true, timeout_ms: 30000). '
+    + 'Keep still-useful jobs alive, bound retries, and switch mirror or source after a failure.'
 }
 
 // The projection registry only asks its schemas for `parse` (the Zod surface).
@@ -168,22 +276,29 @@ export function createProgressReminder(message, summary = 'Progress check-in') {
   })
 }
 
-/** Ask the model to acknowledge user steering message(s) and report current status before continuing tools. */
-export function createSteeringResponseReminder() {
-  const text = '[Response to steering — internal reminder; do not mention this reminder itself] '
-    + 'The user sent one or more steering messages while you were working. Before calling any tool or silently continuing the old plan, first reply directly in ordinary assistant text in the user’s current language. '
-    + 'In one to three concise sentences: acknowledge each new message and what it asks (or cover them together in one reply), briefly report your current state (what you were doing or waiting for and where it stands), and say how your next action will adapt. '
-    + 'Then continue. Do not acknowledge only in hidden reasoning.'
+/**
+ * One Host-owned reminder for every step that admits human user input: the
+ * initial prompt, follow-ups, queued prompts and mid-task steering. It covers
+ * all of them with one message per step instead of separate first/steer rules.
+ */
+export function createUserResponseReminder() {
+  const text = '[User response required — internal; do not mention this reminder] '
+    + 'Before calling any tool, first reply visibly in ordinary assistant text in the user’s language to each new human message above: acknowledge its specific request and what you understood, then briefly state the relevant plan or status — new, resumed or queued request: what you will do first; mid-task steering: what you were doing or waiting for, where it stands, and how your next action adapts. '
+    + 'Several messages may share one reply. Then continue; do not reply only in hidden reasoning.'
   return Object.freeze({
     id: randomUUID(),
     role: 'user',
     content: Object.freeze([Object.freeze({ type: 'text', text })]),
-    source: Object.freeze({ kind: STEER_RESPONSE_REMINDER_KIND, form: 'notice', summary: 'Response to steering' }),
+    source: Object.freeze({ kind: USER_RESPONSE_REMINDER_KIND, form: 'notice', summary: 'Respond to user first' }),
   })
 }
 
 export async function apply(ctx) {
   await ctx.sessionProjections.register(jobDescriptionsProjection)
+  // Deterministic pre-dispatch policy: a likely-blocking foreground shell call
+  // never starts. It is not retried or rewritten; the model receives a short
+  // corrective tool error and can rerun it through the interruptible job path.
+  const removeForegroundShellGuard = ctx.tools.guard(execution => foregroundShellGuardReason(execution))
   // Progress belongs in the conversation itself: interim assistant text is a
   // normal durable reply that Chat keeps visible while the turn is running.
   // Subagents inherit plugin sections globally, so resolve empty text for
@@ -193,7 +308,7 @@ export async function apply(ctx) {
     name: 'dsh-enhancements:progress-narration',
     order: ctx.systemPrompt.getSectionOrder('TOOL_PWSH') + 2,
     text: context => context.session?.header?.origin === 'subagent' ? '' : ('Progress communication in chat (always in normal assistant reply text the user sees, not hidden reasoning alone): '
-      + '1) Respond to EVERY human-authored user prompt first — before any tool call. This applies to every user message, not only the first of a conversation: the initial request, every follow-up or correction, each queued prompt when its turn begins, and mid-task steering. Begin with a brief visible reply in the user’s language that acknowledges that specific message and shows what you understood it asks; briefly report the relevant current state or plan: when starting or resuming, say what you will do first; when steered mid-task, say what you were doing or waiting for, where it stands, and how your next action will adapt. If several user messages arrive together, address each or cover them together in one reply. Then continue; never start with a tool call before this response. '
+      + '1) Respond to EVERY human-authored user prompt first — before any tool call. This covers the initial request and every follow-up, correction, queued prompt or mid-task steering message. Give a brief visible acknowledgement of each specific message and what you understood, then state the relevant status or plan: starting/resuming, what you will do first; steering mid-task, what you were doing or waiting for, where it stands and how your next action adapts. Address several messages together if needed. Never start with a tool call before this response. '
       + '2) Major-stage opening — when entering a new major stage or switching phase (for example understand → implement → verify → deliver, a new subgoal, or a new strategy after a blocker), before its first tool call say in one short sentence what you will do next and why. Do not narrate every tool call or routine step inside a stage; the user-prompt response may also serve as the first stage opening. '
       + '3) Periodic status update — about every 5 minutes as a soft guide at natural checkpoints (not a fixed clock), write one or two sentences in the user’s language on where things stand: done or learned, doing or waiting for, errors or blockers, and plan changes. Skip quick tasks and unchanged status; if an update coincides with 1 or 2, combine them in one message. '
       + 'Follow internal progress check-ins the same visible way. If stuck retrying the same failure, say what is failing and change approach instead of silently repeating. Keep updates concise in the user’s language, continue work after them, and give the complete result at the end.'),
@@ -208,6 +323,20 @@ export async function apply(ctx) {
     text: context => context.session?.header?.origin === 'subagent' ? '' : ('Waiting: for long scripts, builds, tests, or other long-running work, start with run_in_background: true and wait using job_output(wait: true, timeout_ms: 30000). '
       + 'Avoid long sleeps or blocking polls in foreground pwsh/bash, which cannot yield to steering. '
       + 'A job_output wait returns early with "[status: running, user steered]" when the user steers; the background job is NOT cancelled. Keep still-useful jobs alive and collect their output later with job_output instead of restarting them.'),
+  })
+
+  // Every step that admits human-authored input gets one generic, short
+  // context reminder. It covers initial prompts and queued turns as well as
+  // steering, and attaching it at the step boundary means queued messages
+  // never receive a stale reminder while an earlier turn is still running.
+  ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
+    if (payload.agent?.session?.header?.origin === 'subagent') return decision
+    const hasHumanPrompt = decision.messages.some(message => message?.source?.kind === 'user')
+    const alreadyReminded = decision.messages.some(message => message?.source?.kind === USER_RESPONSE_REMINDER_KIND)
+    if (!hasHumanPrompt || alreadyReminded) return decision
+    return { ...decision, messages: [...decision.messages, createUserResponseReminder()] }
   })
 
   // Timers alone cannot make a streaming model speak, but they can deliver a
@@ -296,16 +425,6 @@ export async function apply(ctx) {
     state.lastProgressAt = now
     state.errorStreak = 0
     state.nextCheckAt = nextProgressCheckAt(now)
-    // Only next-step input is a steering interjection into the active turn;
-    // next-turn followups must not be acknowledged twice or interrupt tools.
-    const isCurrentStepSteer = agent.inbox?.nextStep?.some(pending => pending.id === message.id) === true
-    if (isCurrentStepSteer && !agent.inbox.nextStep.some(pending => pending.source?.kind === STEER_RESPONSE_REMINDER_KIND)) {
-      try {
-        agent.inject(createSteeringResponseReminder())
-      } catch (error) {
-        ctx.logger?.warn?.(`dsh-enhancements: steering response reminder could not be injected: ${String(error)}`)
-      }
-    }
   })
 
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
@@ -355,5 +474,6 @@ export async function apply(ctx) {
   ctx.effect(() => () => {
     clearInterval(timer)
     trackers.clear()
+    removeForegroundShellGuard?.()
   }, 'dsh-enhancements: progress check-in timer')
 }

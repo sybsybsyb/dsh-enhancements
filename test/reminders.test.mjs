@@ -1,5 +1,5 @@
 // Pure checks for reminder construction and the relaxed cadence copy.
-import { progressReminderText, createProgressReminder, createSteeringResponseReminder, jobDescriptionsProjection } from '../index.js'
+import { progressReminderText, createProgressReminder, createUserResponseReminder, jobDescriptionsProjection } from '../index.js'
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
 const time = progressReminderText('time', { silentMs: 300_000 })
 assert(time.includes('About 5 minutes') && time.includes('ordinary assistant reply text') && time.includes('do not mention'), 'time reminder')
@@ -11,9 +11,10 @@ assert(errors.includes('last 5 tool results failed') && errors.includes('Do not 
 const reminder = createProgressReminder(errors, 'Progress check-in: repeated failures')
 assert(reminder.role === 'user' && reminder.source.kind === 'dsh-enhancements-progress' && reminder.source.form === 'notice' && reminder.source.summary === 'Progress check-in: repeated failures' && reminder.content[0].text === errors && typeof reminder.id === 'string' && Object.isFrozen(reminder), 'reminder shape')
 assert(!('createStepOpeningReminder' in await import('../index.js')), 'no per-tool-call step-opening reminder is exported')
-const steer = createSteeringResponseReminder()
-assert(steer.role === 'user' && steer.source.kind === 'dsh-enhancements-steer-response' && steer.source.form === 'notice' && steer.source.summary === 'Response to steering', 'steering reminder shape')
-assert(steer.content[0].text.includes('Before calling any tool') && steer.content[0].text.includes('acknowledge each new message') && steer.content[0].text.includes('current state') && steer.content[0].text.includes('ordinary assistant text'), 'steering reminder asks for an immediate visible acknowledgement and status report')
-assert(Object.isFrozen(steer) && Object.isFrozen(steer.content) && Object.isFrozen(steer.source), 'steering reminder frozen')
+const response = createUserResponseReminder()
+assert(response.role === 'user' && response.source.kind === 'dsh-enhancements-user-response' && response.source.form === 'notice' && response.source.summary === 'Respond to user first', 'unified user-response reminder shape')
+assert(response.content[0].text.includes('Before calling any tool') && response.content[0].text.includes('each new human message') && response.content[0].text.includes('new, resumed or queued request') && response.content[0].text.includes('mid-task steering') && response.content[0].text.includes('ordinary assistant text'), 'one reminder covers initial, resumed, queued and steering prompts with an immediate visible response')
+assert(Object.isFrozen(response) && Object.isFrozen(response.content) && Object.isFrozen(response.source), 'user-response reminder frozen')
+assert(!('createSteeringResponseReminder' in await import('../index.js')), 'old steering-only reminder was replaced, not duplicated')
 assert(jobDescriptionsProjection.key === 'jobDescriptions', 'projection unaffected')
 console.log('progress reminder builder tests passed')

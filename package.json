@@ -2,7 +2,7 @@
   "name": "@local/dsh-enhancements",
   "version": "1.0.0",
   "private": true,
-  "description": "Guides user-facing sessions to respond first to every human-authored user prompt before any tool call — not only the first message: initial request, follow-ups, queued prompts and mid-task steering each get a visible acknowledgement plus a brief plan or current-status report. It also announces each major-stage opening, reports status about every five minutes, and consolidates these rules into one compact prompt. A soft jittered fallback covers long silence, with an earlier nudge only for a stuck retry loop; subagents receive none of the prompt or reminders. Busy-time Enter sends steering hints that interruptible waits yield to, background tasks show plain-language summaries, and the install script idempotently adds image input and reasoning effort fields to the existing ali model entry with backup.",
+  "description": "Guides user-facing sessions to respond first to every human-authored user prompt before any tool call — not only the first message: initial request, follow-ups, queued prompts and mid-task steering each get a visible acknowledgement plus a brief plan or current-status report. One Host reminder at agent/pre-step covers all of them, replacing the separate steering-only reminder. It also announces each major-stage opening, reports status about every five minutes, and consolidates these rules into one compact prompt. A monotonic ctx.tools.guard blocks high-risk foreground pwsh/bash calls (explicit timeout over 30 seconds, network/download/build/test patterns, long or looped sleeps) before dispatch and tells the model to rerun them in the background with job_output(wait: true, timeout_ms: 30000). Subagents receive none of the prompt or reminders; the execution-safety guard still applies to their shell calls. Busy-time Enter sends steering hints, background tasks show plain-language summaries, and the install script idempotently adds image input and reasoning effort fields to the existing ali model entry with backup.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -18,7 +18,7 @@
   "scripts": {
     "postinstall": "node scripts/install-config.mjs",
     "setup:model": "node scripts/install-config.mjs",
-    "test": "node test/projection.test.mjs && node test/reminders.test.mjs && node test/install-config.test.mjs && node test/subagent-scope.test.mjs"
+    "test": "node test/projection.test.mjs && node test/reminders.test.mjs && node test/install-config.test.mjs && node test/subagent-scope.test.mjs && node test/interaction-guard.test.mjs"
   },
   "exports": {
     ".": "./index.js",

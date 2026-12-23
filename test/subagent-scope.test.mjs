@@ -2,10 +2,12 @@
 import { apply } from '../index.js'
 const assert = (condition, message) => { if (!condition) throw new Error(message) }
 const sections = []
+const guards = []
 let cleanup
 const ctx = {
   sessionProjections: { register: async () => {} },
   systemPrompt: { getSectionOrder: () => 1000, section: section => { sections.push(section) } },
+  tools: { guard: guard => { guards.push(guard); return () => {} } },
   on: () => () => {},
   agents: { list: () => [] },
   logger: { warn() {} },
@@ -13,6 +15,7 @@ const ctx = {
 }
 await apply(ctx)
 assert(sections.length === 2, 'two prompt sections registered')
+assert(guards.length === 1 && typeof guards[0] === 'function', 'one monotonic foreground-shell guard registered')
 const [progress, waits] = sections
 for (const section of sections) assert(typeof section.text === 'function', `${section.name} text is evaluated per session assembly`)
 const subagent = { session: { header: { origin: 'subagent' } } }
