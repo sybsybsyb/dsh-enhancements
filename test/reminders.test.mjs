@@ -13,7 +13,7 @@ assert(reminder.role === 'user' && reminder.source.kind === 'dsh-enhancements-pr
 assert(!('createStepOpeningReminder' in await import('../index.js')), 'no per-tool-call step-opening reminder is exported')
 const steer = createSteeringResponseReminder()
 assert(steer.role === 'user' && steer.source.kind === 'dsh-enhancements-steer-response' && steer.source.form === 'notice' && steer.source.summary === 'Response to steering', 'steering reminder shape')
-assert(steer.content[0].text.includes('Before calling any tool') && steer.content[0].text.includes('acknowledge their message') && steer.content[0].text.includes('current state') && steer.content[0].text.includes('ordinary assistant text'), 'steering reminder asks for an immediate visible acknowledgement and status report')
+assert(steer.content[0].text.includes('Before calling any tool') && steer.content[0].text.includes('acknowledge each new message') && steer.content[0].text.includes('current state') && steer.content[0].text.includes('ordinary assistant text'), 'steering reminder asks for an immediate visible acknowledgement and status report')
 assert(Object.isFrozen(steer) && Object.isFrozen(steer.content) && Object.isFrozen(steer.source), 'steering reminder frozen')
 assert(jobDescriptionsProjection.key === 'jobDescriptions', 'projection unaffected')
 console.log('progress reminder builder tests passed')

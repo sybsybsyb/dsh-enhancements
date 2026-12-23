@@ -168,11 +168,11 @@ export function createProgressReminder(message, summary = 'Progress check-in') {
   })
 }
 
-/** Ask the model to acknowledge a mid-turn user steer and report current status before continuing tools. */
+/** Ask the model to acknowledge user steering message(s) and report current status before continuing tools. */
 export function createSteeringResponseReminder() {
   const text = '[Response to steering — internal reminder; do not mention this reminder itself] '
-    + 'The user just steered you mid-task. Before calling any tool or silently continuing the old plan, first reply directly in ordinary assistant text in the user’s current language. '
-    + 'In one to three concise sentences: acknowledge their message and what it asks, briefly report your current state (what you were doing or waiting for and where it stands), and say how your next action will adapt. '
+    + 'The user sent one or more steering messages while you were working. Before calling any tool or silently continuing the old plan, first reply directly in ordinary assistant text in the user’s current language. '
+    + 'In one to three concise sentences: acknowledge each new message and what it asks (or cover them together in one reply), briefly report your current state (what you were doing or waiting for and where it stands), and say how your next action will adapt. '
     + 'Then continue. Do not acknowledge only in hidden reasoning.'
   return Object.freeze({
     id: randomUUID(),
@@ -193,10 +193,9 @@ export async function apply(ctx) {
     name: 'dsh-enhancements:progress-narration',
     order: ctx.systemPrompt.getSectionOrder('TOOL_PWSH') + 2,
     text: context => context.session?.header?.origin === 'subagent' ? '' : ('Progress communication in chat (always in normal assistant reply text the user sees, not hidden reasoning alone): '
-      + '1) First response to each new user request — before any tool call, briefly acknowledge what you understood the user wants and what you will do first. '
-      + '2) Major-stage opening — when entering a new major stage or switching phase (for example understand → implement → verify → deliver, a new subgoal, or a new strategy after a blocker), before its first tool call say in one short sentence what you will do next and why. Do not narrate every tool call or routine step inside a stage; the first-request response may serve as the first stage opening. '
+      + '1) Respond to EVERY human-authored user prompt first — before any tool call. This applies to every user message, not only the first of a conversation: the initial request, every follow-up or correction, each queued prompt when its turn begins, and mid-task steering. Begin with a brief visible reply in the user’s language that acknowledges that specific message and shows what you understood it asks; briefly report the relevant current state or plan: when starting or resuming, say what you will do first; when steered mid-task, say what you were doing or waiting for, where it stands, and how your next action will adapt. If several user messages arrive together, address each or cover them together in one reply. Then continue; never start with a tool call before this response. '
+      + '2) Major-stage opening — when entering a new major stage or switching phase (for example understand → implement → verify → deliver, a new subgoal, or a new strategy after a blocker), before its first tool call say in one short sentence what you will do next and why. Do not narrate every tool call or routine step inside a stage; the user-prompt response may also serve as the first stage opening. '
       + '3) Periodic status update — about every 5 minutes as a soft guide at natural checkpoints (not a fixed clock), write one or two sentences in the user’s language on where things stand: done or learned, doing or waiting for, errors or blockers, and plan changes. Skip quick tasks and unchanged status; if an update coincides with 1 or 2, combine them in one message. '
-      + '4) Response to steering — when the user steers you mid-task, before any further tool call visibly acknowledge what they asked, report your current state (what you were doing or waiting for and where it stands), and say how your next action will adapt. '
       + 'Follow internal progress check-ins the same visible way. If stuck retrying the same failure, say what is failing and change approach instead of silently repeating. Keep updates concise in the user’s language, continue work after them, and give the complete result at the end.'),
   })
   // Built-in job_output(wait:true) already returns early when a user steer is
